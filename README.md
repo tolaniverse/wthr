@@ -66,6 +66,17 @@ wthr config path                        # where preferences are stored
 Preferences are resolved in this order: flags, then `WTHR_CITY` / `WTHR_UNIT` /
 `WTHR_EXPERIMENTAL`, then the config file, then defaults.
 
+### Experimental: world map
+
+`wthr view --experimental` (or `wthr config set experimental true`) adds a **Map** tab:
+coastlines and country borders drawn in braille, shaded by current temperature or cloud
+cover. Hover a country to highlight it; click anywhere to drop a pin, hover the pin for a
+quick look, and press `v` for full details. Keys: `o` overlay, `b` borders, `+`/`-` zoom,
+`esc` removes the pin.
+
+Map data: [Natural Earth](https://www.naturalearthdata.com) (public domain), embedded at
+build time; see `internal/worldmap/gen`.
+
 ## Development
 
 ```sh

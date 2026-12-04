@@ -106,7 +106,7 @@ func (m *model) help() string {
 	case tabMoon:
 		h = " [/] day · space animate · 0 today ·" + h
 	case tabMap:
-		h = " click: pin · v details · o overlay · +/- zoom · 0 world ·" + h
+		h = " click: pin · v details · o overlay · b borders · +/- zoom · 0 world ·" + h
 	}
 	return h
 }

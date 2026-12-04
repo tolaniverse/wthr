@@ -112,3 +112,73 @@ func TestOutline(t *testing.T) {
 		}
 	}
 }
+
+func TestBordersDecode(t *testing.T) {
+	if n := len(coarseBorders()); n < 300 {
+		t.Errorf("110m borders: %d lines", n)
+	}
+	if len(Borders(Zoom(Point{}, 2))) != len(fineBorders()) || len(Borders(DefaultView)) != len(coarseBorders()) {
+		t.Error("border detail should follow the zoom like coastlines")
+	}
+}
+
+func TestCountryAt(t *testing.T) {
+	if n := len(Countries()); n != 242 {
+		t.Errorf("%d countries, want 242", n)
+	}
+	tests := []struct {
+		at        Point
+		name, iso string
+	}{
+		{Point{9.06, 7.49}, "Nigeria", "NG"}, // Abuja (Lagos sits on the coastline itself)
+		{Point{-1.29, 36.82}, "Kenya", "KE"},
+		{Point{48.86, 2.35}, "France", "FR"},
+		{Point{39.1, -94.6}, "United States of America", "US"},
+		{Point{-29.3, 27.5}, "Lesotho", "LS"},                   // inside South Africa's hole
+		{Point{-26.2, 28.0}, "South Africa", "ZA"},              // Johannesburg
+		{Point{1.35, 103.82}, "Singapore", "SG"},                // only in 50m data
+		{Point{64.8, -147.7}, "United States of America", "US"}, // Alaska
+		{Point{-17.8, 178.0}, "Fiji", "FJ"},                     // near the antimeridian
+	}
+	for _, tt := range tests {
+		c := CountryAt(tt.at)
+		if c == nil || c.Name != tt.name || c.ISO != tt.iso {
+			t.Errorf("CountryAt(%v) = %+v, want %s (%s)", tt.at, name(c), tt.name, tt.iso)
+		}
+	}
+	for _, sea := range []Point{{0, -140}, {30, -40}, {-20, 80}} {
+		if c := CountryAt(sea); c != nil {
+			t.Errorf("CountryAt(%v) = %s, want none at sea", sea, c.Name)
+		}
+	}
+	// Longitudes outside −180…180 wrap.
+	if c := CountryAt(Point{9.06, 7.49 + 360}); c == nil || c.Name != "Nigeria" {
+		t.Error("wrapped longitude should still find Nigeria")
+	}
+}
+
+func name(c *Country) string {
+	if c == nil {
+		return "<nil>"
+	}
+	return c.Name
+}
+
+func TestCountryOutline(t *testing.T) {
+	ng := CountryAt(Point{9.06, 7.49})
+	v := Zoom(Point{9, 8}, 3)
+	c := braille.New(60, 20)
+	w, h := v.Fit(120, 80)
+	ng.Outline(c, v, 0, 0, w, h)
+	drawn := 0
+	for row := range 20 {
+		for col := range 60 {
+			if c.Rune(col, row) != 0 {
+				drawn++
+			}
+		}
+	}
+	if drawn < 40 {
+		t.Errorf("Nigeria's outline drew only %d cells", drawn)
+	}
+}

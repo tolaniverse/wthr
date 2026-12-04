@@ -85,11 +85,13 @@ type model struct {
 
 	// Map tab: zoom level, the coordinates under the pointer, the overlay
 	// shown, overlay data per view, and the last coastline drawing.
-	mapZoom  int
-	mapHover *worldmap.Point
-	mapLayer layer
-	heat     map[string]*heatState
-	outline  *outlineCache
+	mapZoom      int
+	mapHover     *worldmap.Point
+	mapLayer     layer
+	mapBorders   bool              // land borders between countries
+	hoverCountry *worldmap.Country // under the pointer
+	heat         map[string]*heatState
+	outline      *outlineCache
 
 	// A pin dropped on the map, the pointer over it or its quick view, and
 	// the animations for the quick view, the pin's expand, and the detail modal.
@@ -129,6 +131,7 @@ func newModel(ctx context.Context, deps Deps, opts Options) *model {
 		shimmer:      anim.NewLoop(1400 * time.Millisecond),
 		cycle:        anim.NewTicker(),
 		heat:         map[string]*heatState{},
+		mapBorders:   true,
 		peek:         anim.NewPresence(anim.Duration(140 * time.Millisecond)),
 		pinPulse:     anim.NewPresence(anim.Duration(220 * time.Millisecond)),
 		pinGlow:      anim.NewPresence(anim.Duration(180 * time.Millisecond)),

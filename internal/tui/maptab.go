@@ -135,6 +135,8 @@ func (m *model) mapKey(k string) tea.Cmd {
 		m.mapZoom = 0
 	case "o":
 		m.mapLayer = (m.mapLayer + 1) % layerCount
+	case "b":
+		m.mapBorders = !m.mapBorders
 	}
 	return nil
 }
@@ -172,32 +174,54 @@ func mapPoint(cols, rows, x, y int, v worldmap.View) (worldmap.Point, bool) {
 	return v.LatLon(px, py, w, h), true
 }
 
-// outlineCache keeps the last coastline drawing; redrawing 60,000 points on
-// every mouse move would be wasteful.
+// outlineCache keeps the last line drawings; redrawing tens of thousands of
+// points on every mouse move would be wasteful. The coastlines and borders
+// change with the view and size, the highlight also with the hovered country.
 type outlineCache struct {
-	key    string
-	canvas *braille.Canvas
+	key            string
+	coast, borders *braille.Canvas
+	hlKey          string
+	highlight      *braille.Canvas
 }
 
-func (c *outlineCache) get(v worldmap.View, cols, rows int) *braille.Canvas {
+func (c *outlineCache) get(v worldmap.View, cols, rows int) (coast, borders *braille.Canvas) {
 	key := fmt.Sprintf("%s/%dx%d", viewKey(v), cols, rows)
 	if c.key != key {
 		x0, y0, w, h := mapFit(cols, rows, v)
-		c.canvas = braille.New(cols, rows)
-		worldmap.Outline(c.canvas, v, x0, y0, w, h)
+		c.coast, c.borders = braille.New(cols, rows), braille.New(cols, rows)
+		worldmap.Outline(c.coast, v, x0, y0, w, h)
+		worldmap.DrawLines(c.borders, v, x0, y0, w, h, worldmap.Borders(v))
 		c.key = key
 	}
-	return c.canvas
+	return c.coast, c.borders
+}
+
+// countryOutline returns country's outline drawn for the view, or nil.
+func (c *outlineCache) countryOutline(country *worldmap.Country, v worldmap.View, cols, rows int) *braille.Canvas {
+	if country == nil {
+		return nil
+	}
+	key := fmt.Sprintf("%s/%s/%dx%d", country.Name, viewKey(v), cols, rows)
+	if c.hlKey != key {
+		x0, y0, w, h := mapFit(cols, rows, v)
+		c.highlight = braille.New(cols, rows)
+		country.Outline(c.highlight, v, x0, y0, w, h)
+		c.hlKey = key
+	}
+	return c.highlight
 }
 
 var (
-	colCoast       color.Color = lipgloss.Color("#9CCB8A") // outline with no overlay
-	colCoastOnHeat color.Color = lipgloss.Color("#F2F2F2") // outline over a heatmap
-	colMarker      color.Color = lipgloss.Color("#FF4D4D")
-	colLabelFg     color.Color = lipgloss.Color("#FFFFFF")
-	colLabelBg     color.Color = lipgloss.Color("#B23A48")
-	colPin         color.Color = lipgloss.Color("#FFB347")
-	colPinLabelFg  color.Color = lipgloss.Color("#1A1D23")
+	colCoast        color.Color = lipgloss.Color("#9CCB8A") // outline with no overlay
+	colCoastOnHeat  color.Color = lipgloss.Color("#F2F2F2") // outline over a heatmap
+	colMarker       color.Color = lipgloss.Color("#FF4D4D")
+	colLabelFg      color.Color = lipgloss.Color("#FFFFFF")
+	colLabelBg      color.Color = lipgloss.Color("#B23A48")
+	colPin          color.Color = lipgloss.Color("#FFB347")
+	colPinLabelFg   color.Color = lipgloss.Color("#1A1D23")
+	colBorder       color.Color = lipgloss.Color("#5E7468") // land borders, no overlay
+	colBorderOnHeat color.Color = lipgloss.Color("#B4B9BF") // land borders over a heatmap
+	colHighlight    color.Color = lipgloss.Color("#F5A623") // the hovered country
 )
 
 // Pin ring radius, in braille dots: the resting size and how much it grows
@@ -217,6 +241,9 @@ type mapArt struct {
 	mark    *worldmap.Point
 	label   string
 
+	borders bool              // draw land borders between countries
+	country *worldmap.Country // hovered: its outline is highlighted
+
 	pin      *worldmap.Point
 	pinLabel string
 	pinGrow  float64 // 0 at rest, 1 fully expanded
@@ -228,18 +255,32 @@ func (a mapArt) Draw(scr uv.Screen, area uv.Rectangle) {
 	if w < 8 || h < 8 {
 		return
 	}
-	canvas := a.outline.get(a.view, cols, rows)
+	canvas, borders := a.outline.get(a.view, cols, rows)
+	if !a.borders {
+		borders = nil
+	}
+	highlight := a.outline.countryOutline(a.country, a.view, cols, rows)
 
-	coast := colCoast
+	coast, border := colCoast, colBorder
 	if a.field != nil {
-		coast = colCoastOnHeat
+		coast, border = colCoastOnHeat, colBorderOnHeat
 	}
 	cell := uv.Cell{Width: 1}
 	for row := y0 / 4; row < min(rows, (y0+h+3)/4); row++ {
 		for col := x0 / 2; col < min(cols, (x0+w+1)/2); col++ {
 			cell.Content, cell.Style = " ", uv.Style{}
-			if r := canvas.Rune(col, row); r != 0 {
-				cell.Content, cell.Style.Fg = string(r), coast
+			// A cell has one color: the highlight wins, then coast, then border.
+			c, b, hl := canvas.Bits(col, row), bitsOf(borders, col, row), bitsOf(highlight, col, row)
+			if bits := c | b | hl; bits != 0 {
+				cell.Content = string(braille.RuneOf(bits))
+				switch {
+				case hl != 0:
+					cell.Style.Fg = colHighlight
+				case c != 0:
+					cell.Style.Fg = coast
+				default:
+					cell.Style.Fg = border
+				}
 			}
 			if a.field != nil {
 				fx := (float64(2*col+1) - float64(x0)) / float64(w)
@@ -266,6 +307,13 @@ func (a mapArt) Draw(scr uv.Screen, area uv.Rectangle) {
 			drawMarker(scr, area, x0+px, y0+py, "◆", colPin, a.pinLabel, colPinLabelFg, colPin)
 		}
 	}
+}
+
+func bitsOf(c *braille.Canvas, col, row int) uint8 {
+	if c == nil {
+		return 0
+	}
+	return c.Bits(col, row)
 }
 
 // drawMarker draws glyph at dot (dx, dy) of the area, with a label beside
@@ -324,7 +372,7 @@ var mapNode = bloom.NewID("map")
 func (m *model) mapBody() bloom.Child {
 	v := m.mapView()
 	field, ramp := m.overlay()
-	art := mapArt{view: v, outline: m.outline, field: field, ramp: ramp}
+	art := mapArt{view: v, outline: m.outline, field: field, ramp: ramp, borders: m.mapBorders, country: m.hoverCountry}
 
 	title := "World"
 	if m.loc != nil {
@@ -369,7 +417,7 @@ func (m *model) mapBody() bloom.Child {
 			}),
 			on.Hover(func(over bool) tea.Cmd {
 				if !over {
-					m.mapHover, m.pinHover = nil, false
+					m.mapHover, m.pinHover, m.hoverCountry = nil, false, nil
 					return m.syncPeek()
 				}
 				return nil
@@ -377,8 +425,9 @@ func (m *model) mapBody() bloom.Child {
 			on.Mouse(func(e on.Event) tea.Cmd {
 				if p, ok := m.mapPointAt(e.X, e.Y); ok {
 					m.mapHover = &p
+					m.hoverCountry = worldmap.CountryAt(p)
 				} else {
-					m.mapHover = nil
+					m.mapHover, m.hoverCountry = nil, nil
 				}
 				m.pinHover = m.onPin(e.X, e.Y)
 				return m.syncPeek()
@@ -443,6 +492,9 @@ func (m *model) mapStatus() string {
 		return "Click anywhere to drop a pin."
 	}
 	s := formatLat(p.Lat) + "  " + formatLon(p.Lon)
+	if c := m.hoverCountry; c != nil {
+		s = c.Name + "  ·  " + s
+	}
 	if st := m.heat[viewKey(m.mapView())]; st != nil && !st.loading && st.err == nil {
 		fx, fy := m.mapView().Fraction(*p)
 		if t := st.temp.At(fx, fy); !math.IsNaN(t) {

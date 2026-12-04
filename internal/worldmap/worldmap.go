@@ -1,10 +1,14 @@
 // Package worldmap projects the world onto a flat (equirectangular) map and
-// draws its coastlines as braille line art. Coastlines are embedded, so
-// drawing needs no network.
+// draws its coastlines and country borders as braille line art, and finds
+// the country at a point. The data is embedded, so nothing needs a network.
 package worldmap
 
+// See gen/main.go for where the data comes from.
 //go:generate go run gen/main.go ne_110m_coastline.geojson coast_110m.bin
 //go:generate go run gen/main.go ne_50m_coastline.geojson coast_50m.bin
+//go:generate go run gen/main.go ne_110m_admin_0_boundary_lines_land.geojson borders_110m.bin
+//go:generate go run gen/main.go ne_50m_admin_0_boundary_lines_land.geojson borders_50m.bin
+//go:generate go run gen/main.go -countries ne_50m_admin_0_countries.geojson countries_50m.bin
 
 import (
 	"bytes"
@@ -30,56 +34,91 @@ var (
 	//go:embed coast_50m.bin
 	coast50m []byte
 
-	coarse = sync.OnceValue(func() []Line { return decode(coast110m) })
-	fine   = sync.OnceValue(func() []Line { return decode(coast50m) })
+	//go:embed borders_110m.bin
+	borders110m []byte
+	//go:embed borders_50m.bin
+	borders50m []byte
+
+	coarse        = sync.OnceValue(func() []Line { return decodeLines(coast110m) })
+	fine          = sync.OnceValue(func() []Line { return decodeLines(coast50m) })
+	coarseBorders = sync.OnceValue(func() []Line { return decodeLines(borders110m) })
+	fineBorders   = sync.OnceValue(func() []Line { return decodeLines(borders50m) })
 )
 
-// decode reads the format written by gen/main.go.
-func decode(gz []byte) []Line {
+// reader decodes the formats written by gen/main.go. The data is embedded
+// and checked by tests, so a decoding error is a build mistake: it panics.
+type reader struct{ r *bytes.Reader }
+
+func newReader(gz []byte) reader {
 	zr, err := gzip.NewReader(bytes.NewReader(gz))
 	if err != nil {
-		panic("worldmap: corrupt coastline data: " + err.Error())
+		panic("worldmap: corrupt data: " + err.Error())
 	}
 	raw, err := io.ReadAll(zr)
 	if err != nil {
-		panic("worldmap: corrupt coastline data: " + err.Error())
+		panic("worldmap: corrupt data: " + err.Error())
 	}
-	r := bytes.NewReader(raw)
-	uv := func() uint64 {
-		v, err := binary.ReadUvarint(r)
-		if err != nil {
-			panic("worldmap: corrupt coastline data")
+	return reader{bytes.NewReader(raw)}
+}
+
+func (r reader) uvarint() int {
+	v, err := binary.ReadUvarint(r.r)
+	if err != nil {
+		panic("worldmap: corrupt data")
+	}
+	return int(v)
+}
+
+func (r reader) string() string {
+	b := make([]byte, r.uvarint())
+	if _, err := io.ReadFull(r.r, b); err != nil {
+		panic("worldmap: corrupt data")
+	}
+	return string(b)
+}
+
+func (r reader) line() Line {
+	l := make(Line, r.uvarint())
+	var lon, lat int64
+	for j := range l {
+		dlon, err1 := binary.ReadVarint(r.r)
+		dlat, err2 := binary.ReadVarint(r.r)
+		if err1 != nil || err2 != nil {
+			panic("worldmap: corrupt data")
 		}
-		return v
+		lon, lat = lon+dlon, lat+dlat
+		l[j] = Point{Lat: float64(lat) / 100, Lon: float64(lon) / 100}
 	}
-	sv := func() int64 {
-		v, err := binary.ReadVarint(r)
-		if err != nil {
-			panic("worldmap: corrupt coastline data")
-		}
-		return v
-	}
-	lines := make([]Line, uv())
+	return l
+}
+
+func decodeLines(gz []byte) []Line {
+	r := newReader(gz)
+	lines := make([]Line, r.uvarint())
 	for i := range lines {
-		l := make(Line, uv())
-		var lon, lat int64
-		for j := range l {
-			lon += sv()
-			lat += sv()
-			l[j] = Point{Lat: float64(lat) / 100, Lon: float64(lon) / 100}
-		}
-		lines[i] = l
+		lines[i] = r.line()
 	}
 	return lines
 }
 
+// detailed reports whether v is zoomed in enough for 1:50m data.
+func detailed(v View) bool { return v.East-v.West <= 90 }
+
 // Coastlines returns the coastlines detailed enough for v: 1:110m for wide
 // views, 1:50m once zoomed in.
 func Coastlines(v View) []Line {
-	if v.East-v.West <= 90 {
+	if detailed(v) {
 		return fine()
 	}
 	return coarse()
+}
+
+// Borders returns the land borders between countries, detailed enough for v.
+func Borders(v View) []Line {
+	if detailed(v) {
+		return fineBorders()
+	}
+	return coarseBorders()
 }
 
 // View is the part of the world drawn. East may exceed 180 to cross the antimeridian.
@@ -165,8 +204,13 @@ func (v View) Pixel(p Point, w, h int) (x, y int, ok bool) {
 // Outline draws the coastlines of v onto c, scaled to w×h dots starting at
 // dot (x0, y0).
 func Outline(c *braille.Canvas, v View, x0, y0, w, h int) {
+	DrawLines(c, v, x0, y0, w, h, Coastlines(v))
+}
+
+// DrawLines draws lines in v onto c, scaled to w×h dots starting at dot (x0, y0).
+func DrawLines(c *braille.Canvas, v View, x0, y0, w, h int, lines []Line) {
 	span := v.East - v.West
-	for _, l := range Coastlines(v) {
+	for _, l := range lines {
 		for i := 1; i < len(l); i++ {
 			a, b := l[i-1], l[i]
 			// A segment whose ends sit on opposite edges of the view wraps
