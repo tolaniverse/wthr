@@ -123,3 +123,66 @@ func TestDraw(t *testing.T) {
 		t.Errorf("size should clamp to 4, got %d", len(g))
 	}
 }
+
+func dots(c interface {
+	Dots() (int, int)
+	Bits(int, int) uint8
+}) int {
+	w, h := c.Dots()
+	n := 0
+	for row := range h / 4 {
+		for col := range w / 2 {
+			b := c.Bits(col, row)
+			for ; b != 0; b &= b - 1 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestDrawBraille(t *testing.T) {
+	full := DrawBraille(Phase{Fraction: 0.5, Illumination: 1}, 30, 15, false)
+	if dots(full.LimbLit) == 0 || dots(full.Lit) == 0 || dots(full.Mare) == 0 {
+		t.Error("full moon: lit limb, highlands and maria should all be drawn")
+	}
+	if dots(full.LimbDark) != 0 || dots(full.Dark) != 0 || dots(full.Terminator) != 0 {
+		t.Error("full moon: nothing dark and no terminator")
+	}
+
+	newMoon := DrawBraille(Phase{Fraction: 0}, 30, 15, false)
+	if dots(newMoon.LimbLit)+dots(newMoon.Lit)+dots(newMoon.Mare) != 0 {
+		t.Error("new moon: nothing lit")
+	}
+	if dots(newMoon.LimbDark) == 0 {
+		t.Error("new moon: the dark limb still outlines the disc")
+	}
+
+	quarter := DrawBraille(Phase{Fraction: 0.25, Illumination: 0.5}, 30, 15, false)
+	if dots(quarter.Terminator) < 20 {
+		t.Errorf("first quarter: terminator has %d dots, want a line across the disc", dots(quarter.Terminator))
+	}
+	// Lit on the right in the north: the right half of the canvas holds the lit limb.
+	right, left := 0, 0
+	for row := range 15 {
+		for col := range 30 {
+			if b := quarter.LimbLit.Bits(col, row); b != 0 {
+				if col >= 15 {
+					right++
+				} else {
+					left++
+				}
+			}
+		}
+	}
+	if right == 0 || left > right/4 {
+		t.Errorf("first quarter: lit limb cells left %d, right %d", left, right)
+	}
+
+	if a := DrawBraille(Phase{}, 2, 1, false); dots(a.LimbDark) != 0 {
+		t.Error("too small to draw: nothing")
+	}
+	if len(full.Layers()) != 6 || full.Layers()[0] != full.Terminator {
+		t.Error("Layers should list the terminator first")
+	}
+}

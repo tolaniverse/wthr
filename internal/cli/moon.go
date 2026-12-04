@@ -55,12 +55,12 @@ wthr moon --date 2027-01-01 --size 30`,
 				info.Astro = a.moonTimes(cmd, loc, at)
 			}
 
-			_, err = lipgloss.Fprintln(cmd.OutOrStdout(), render.Moon(info, moon.Draw(p, size, southern)))
+			_, err = lipgloss.Fprintln(cmd.OutOrStdout(), render.Moon(info, moon.DrawBraille(p, size, size/2, southern)))
 			return err
 		},
 	}
 	cmd.Flags().StringVar(&date, "date", "", "date to show, YYYY-MM-DD (default: now)")
-	cmd.Flags().IntVar(&size, "size", render.MoonSize, "diameter of the drawing in pixels (8-60)")
+	cmd.Flags().IntVar(&size, "size", render.MoonSize, "width of the drawing in cells (8-60)")
 	return cmd
 }
 

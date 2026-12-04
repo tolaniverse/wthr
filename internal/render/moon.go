@@ -2,22 +2,30 @@ package render
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/tolaniverse/wthr/internal/braille"
 	"github.com/tolaniverse/wthr/internal/moon"
 	"github.com/tolaniverse/wthr/internal/weather"
 )
 
-// MoonSize is the default diameter of the moon drawing in pixels.
+// MoonSize is the default width of the moon drawing in cells; it is half as
+// many rows tall.
 const MoonSize = 22
 
-var pixelColors = map[moon.Pixel]string{
-	moon.Dark: "#262A33",
-	moon.Lit:  "#E9E5D8",
-	moon.Mare: "#B5B0A1",
+// MoonPalette colors the layers of moon.Art, in the order of Art.Layers:
+// terminator, lit limb, dark limb, highlands, maria, night side.
+var MoonPalette = []color.Color{
+	lipgloss.Color("#F5D58A"),
+	lipgloss.Color("#F2EEE3"),
+	lipgloss.Color("#4A5060"),
+	lipgloss.Color("#D9D3C2"),
+	lipgloss.Color("#9C9787"),
+	lipgloss.Color("#3A404C"),
 }
 
 // MoonInfo is what the moon view shows beside the drawing.
@@ -31,9 +39,9 @@ type MoonInfo struct {
 }
 
 // Moon renders the moon drawing with phase details beside it.
-func Moon(info MoonInfo, grid moon.Grid) string {
+func Moon(info MoonInfo, art moon.Art) string {
 	details := lipgloss.NewStyle().PaddingLeft(4).Render(MoonDetails(info))
-	return lipgloss.JoinHorizontal(lipgloss.Center, Pixels(grid), details)
+	return lipgloss.JoinHorizontal(lipgloss.Center, MoonArt(art), details)
 }
 
 // MoonDetails renders the text that goes beside the moon drawing.
@@ -61,37 +69,37 @@ func MoonDetails(info MoonInfo) string {
 	return strings.Join(lines, "\n")
 }
 
-// Pixels draws a grid with half-block characters: each terminal cell holds
-// two vertically stacked pixels, which keeps pixels roughly square.
-func Pixels(g moon.Grid) string {
+// MoonArt renders moon braille art, each cell in the color of its most
+// prominent layer.
+func MoonArt(a moon.Art) string {
+	layers := a.Layers()
+	cols, rows := layers[0].Size()
+	styles := make([]lipgloss.Style, len(MoonPalette))
+	for i, c := range MoonPalette {
+		styles[i] = lipgloss.NewStyle().Foreground(c)
+	}
 	var b strings.Builder
-	for row := 0; row < len(g); row += 2 {
-		for col := range g[row] {
-			top := g[row][col]
-			bottom := moon.Empty
-			if row+1 < len(g) {
-				bottom = g[row+1][col]
+	for row := range rows {
+		for col := range cols {
+			var bits uint8
+			first := -1
+			for i, l := range layers {
+				if lb := l.Bits(col, row); lb != 0 {
+					bits |= lb
+					if first < 0 {
+						first = i
+					}
+				}
 			}
-			b.WriteString(halfBlock(top, bottom))
+			if first < 0 {
+				b.WriteByte(' ')
+				continue
+			}
+			b.WriteString(styles[first].Render(string(braille.RuneOf(bits))))
 		}
-		if row+2 < len(g) {
+		if row < rows-1 {
 			b.WriteByte('\n')
 		}
 	}
 	return b.String()
-}
-
-func halfBlock(top, bottom moon.Pixel) string {
-	switch {
-	case top == moon.Empty && bottom == moon.Empty:
-		return " "
-	case bottom == moon.Empty:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(pixelColors[top])).Render("▀")
-	case top == moon.Empty:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(pixelColors[bottom])).Render("▄")
-	}
-	return lipgloss.NewStyle().
-		Foreground(lipgloss.Color(pixelColors[top])).
-		Background(lipgloss.Color(pixelColors[bottom])).
-		Render("▀")
 }

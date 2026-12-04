@@ -95,7 +95,7 @@ func (m *model) tabBar() bloom.Child {
 			style = tabOnStyle
 		}
 		tabs = append(tabs, bloom.Text(fmt.Sprintf("%d %s", t+1, tabNames[t])).Style(style).
-			On(on.Click(func() tea.Cmd { m.tab = t; return nil })))
+			On(on.Click(func() tea.Cmd { m.tab, m.chartHover = t, -1; return nil })))
 	}
 	return bloom.Row(tabs...).Gap(1)
 }
@@ -158,10 +158,13 @@ func (m *model) forecastBody() bloom.Child {
 		return p
 	}
 	days := m.forecast.val
+	plot, detail := m.chartView(days, weekdayLabel, true)
 	return bloom.Column(
 		bloom.Text(fmt.Sprintf("Next %d days", len(days))).Style(lipgloss.NewStyle().Bold(true)),
 		legend(days, m.unit),
-		bloom.Fill(bloom.Drawable(tempChart{days: days, label: weekdayLabel})).Min(6),
+		bloom.Fill(plot).Min(8),
+		detail,
+		bloom.Fixed(1, nil),
 		bloom.View(str(render.Forecast(*m.loc, days, m.unit))),
 	)
 }
@@ -176,10 +179,13 @@ func (m *model) historyBody() bloom.Child {
 	}
 	title := fmt.Sprintf("Last %d days · %s to %s", len(days),
 		days[0].Date.Format("2 Jan"), days[len(days)-1].Date.Format("2 Jan"))
+	plot, detail := m.chartView(days, dayOfMonthLabel, false)
 	return bloom.Column(
 		bloom.Text(title).Style(lipgloss.NewStyle().Bold(true)),
 		legend(days, m.unit),
-		bloom.Fill(bloom.Drawable(tempChart{days: days, label: dayOfMonthLabel})),
+		bloom.Fill(plot),
+		detail,
+		bloom.Fixed(1, nil),
 		bloom.View(str(render.HistorySummary(days, m.unit))),
 	)
 }

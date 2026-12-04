@@ -88,6 +88,7 @@ type model struct {
 	mapZoom      int
 	mapHover     *worldmap.Point
 	mapLayer     layer
+	chartHover   int               // the day under the pointer on the Forecast or History chart, or -1
 	mapBorders   bool              // land borders between countries
 	hoverCountry *worldmap.Country // under the pointer
 	heat         map[string]*heatState
@@ -132,6 +133,7 @@ func newModel(ctx context.Context, deps Deps, opts Options) *model {
 		cycle:        anim.NewTicker(),
 		heat:         map[string]*heatState{},
 		mapBorders:   true,
+		chartHover:   -1,
 		peek:         anim.NewPresence(anim.Duration(140 * time.Millisecond)),
 		pinPulse:     anim.NewPresence(anim.Duration(220 * time.Millisecond)),
 		pinGlow:      anim.NewPresence(anim.Duration(180 * time.Millisecond)),
@@ -231,12 +233,12 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "q", "esc":
 		return tea.Quit
 	case "right", "l", "tab":
-		m.tab = (m.tab + 1) % n
+		m.tab, m.chartHover = (m.tab+1)%n, -1
 	case "left", "h", "shift+tab":
-		m.tab = (m.tab + n - 1) % n
+		m.tab, m.chartHover = (m.tab+n-1)%n, -1
 	case "1", "2", "3", "4", "5":
 		if t := tab(k[0] - '1'); t < n {
-			m.tab = t
+			m.tab, m.chartHover = t, -1
 		}
 	case "u":
 		m.unit = (m.unit + 1) % 3
