@@ -52,3 +52,25 @@ func TestLocationDisplay(t *testing.T) {
 		t.Errorf("Display() = %q", got)
 	}
 }
+
+func TestDisplayFallsBackToCoordinates(t *testing.T) {
+	loc, _ := ParseCoords("-1.29,36.82")
+	if got := loc.Display(); got != "1.29°S 36.82°E" {
+		t.Errorf("unnamed Display() = %q", got)
+	}
+}
+
+func TestDistanceKm(t *testing.T) {
+	lagos := Location{Lat: 6.4541, Lon: 3.3947}
+	london := Location{Lat: 51.5072, Lon: -0.1276}
+	if d := DistanceKm(lagos, london); d < 4980 || d > 5040 { // ≈ 5,010 km
+		t.Errorf("Lagos–London = %.0f km", d)
+	}
+	if d := DistanceKm(lagos, lagos); d != 0 {
+		t.Errorf("zero distance = %v", d)
+	}
+	// Across the antimeridian: Fiji to Samoa ≈ 1,150 km, not ~40,000.
+	if d := DistanceKm(Location{Lat: -17.7, Lon: 178}, Location{Lat: -13.8, Lon: -171.8}); d < 1100 || d > 1200 {
+		t.Errorf("Fiji–Samoa = %.0f km", d)
+	}
+}

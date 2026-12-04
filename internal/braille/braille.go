@@ -58,6 +58,30 @@ func (c *Canvas) Line(x0, y0, x1, y1 float64) {
 	}
 }
 
+// Circle draws a circle of radius r dots around (cx, cy).
+func (c *Canvas) Circle(cx, cy, r float64) {
+	if r <= 0 {
+		c.Set(int(math.Floor(cx)), int(math.Floor(cy)))
+		return
+	}
+	steps := max(8, int(math.Ceil(2*math.Pi*r*2))) // ~2 samples per dot of circumference
+	for i := range steps {
+		a := 2 * math.Pi * float64(i) / float64(steps)
+		c.Set(int(math.Floor(cx+r*math.Cos(a))), int(math.Floor(cy+r*math.Sin(a))))
+	}
+}
+
+// Bits returns a cell's dot bitmask, 0 when empty or outside the canvas.
+func (c *Canvas) Bits(col, row int) uint8 {
+	if col < 0 || row < 0 || col >= c.cols || row >= c.rows {
+		return 0
+	}
+	return c.cells[row*c.cols+col]
+}
+
+// RuneOf returns the braille character for a dot bitmask.
+func RuneOf(bits uint8) rune { return 0x2800 + rune(bits) }
+
 // clip cuts a segment to the box [0, w)×[0, h) (Liang–Barsky), so long lines
 // that are mostly off the canvas cost only their visible part.
 func clip(x0, y0, x1, y1, w, h float64) (cx0, cy0, cx1, cy1 float64, ok bool) {

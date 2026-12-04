@@ -123,8 +123,10 @@ func (m *model) overlay() (*heatmap.Field, heatmap.Ramp) {
 	return nil, nil
 }
 
-func (m *model) mapKey(k string) {
+func (m *model) mapKey(k string) tea.Cmd {
 	switch k {
+	case "v", "enter":
+		return m.openDetail()
 	case "+", "=":
 		m.zoomMap(1)
 	case "-", "_":
@@ -134,6 +136,7 @@ func (m *model) mapKey(k string) {
 	case "o":
 		m.mapLayer = (m.mapLayer + 1) % layerCount
 	}
+	return nil
 }
 
 func (m *model) zoomMap(by int) {
@@ -193,6 +196,15 @@ var (
 	colMarker      color.Color = lipgloss.Color("#FF4D4D")
 	colLabelFg     color.Color = lipgloss.Color("#FFFFFF")
 	colLabelBg     color.Color = lipgloss.Color("#B23A48")
+	colPin         color.Color = lipgloss.Color("#FFB347")
+	colPinLabelFg  color.Color = lipgloss.Color("#1A1D23")
+)
+
+// Pin ring radius, in braille dots: the resting size and how much it grows
+// when expanded.
+const (
+	pinRingRest   = 1.5
+	pinRingExpand = 3.0
 )
 
 // mapArt draws coastlines as braille dots over an optional heatmap, which
@@ -204,6 +216,10 @@ type mapArt struct {
 	ramp    heatmap.Ramp
 	mark    *worldmap.Point
 	label   string
+
+	pin      *worldmap.Point
+	pinLabel string
+	pinGrow  float64 // 0 at rest, 1 fully expanded
 }
 
 func (a mapArt) Draw(scr uv.Screen, area uv.Rectangle) {
@@ -239,29 +255,67 @@ func (a mapArt) Draw(scr uv.Screen, area uv.Rectangle) {
 		}
 	}
 
-	if a.mark == nil {
-		return
+	if a.mark != nil {
+		if px, py, ok := a.view.Pixel(*a.mark, w, h); ok {
+			drawMarker(scr, area, x0+px, y0+py, "●", colMarker, a.label, colLabelFg, colLabelBg)
+		}
 	}
-	px, py, ok := a.view.Pixel(*a.mark, w, h)
-	if !ok {
-		return
+	if a.pin != nil {
+		if px, py, ok := a.view.Pixel(*a.pin, w, h); ok {
+			a.drawRing(scr, area, canvas, x0+px, y0+py)
+			drawMarker(scr, area, x0+px, y0+py, "◆", colPin, a.pinLabel, colPinLabelFg, colPin)
+		}
 	}
-	mx, my := area.Min.X+(x0+px)/2, area.Min.Y+(y0+py)/4
-	marker := uv.Cell{Width: 1, Content: "●", Style: uv.Style{Fg: colMarker, Bg: beneath(scr, mx, my)}}
+}
+
+// drawMarker draws glyph at dot (dx, dy) of the area, with a label beside
+// it: to the right, or to the left near the right edge.
+func drawMarker(scr uv.Screen, area uv.Rectangle, dx, dy int, glyph string, fg color.Color, text string, labelFg, labelBg color.Color) {
+	mx, my := area.Min.X+dx/2, area.Min.Y+dy/4
+	marker := uv.Cell{Width: 1, Content: glyph, Style: uv.Style{Fg: fg, Bg: beneath(scr, mx, my)}}
 	scr.SetCell(mx, my, &marker)
-	if a.label == "" {
+	if text == "" {
 		return
 	}
-	// The label goes right of the marker, or left of it near the right edge.
-	text := []rune(" " + a.label + " ")
+	runes := []rune(" " + text + " ")
 	x := mx + 2
-	if x+len(text) > area.Max.X {
-		x = mx - 1 - len(text)
+	if x+len(runes) > area.Max.X {
+		x = mx - 1 - len(runes)
 	}
-	label := uv.Cell{Width: 1, Style: uv.Style{Fg: colLabelFg, Bg: colLabelBg}}
-	for i, r := range text {
+	label := uv.Cell{Width: 1, Style: uv.Style{Fg: labelFg, Bg: labelBg}}
+	for i, r := range runes {
 		label.Content = string(r)
 		scr.SetCell(x+i, my, &label)
+	}
+}
+
+// drawRing draws a braille ring around dot (dx, dy), merged with the
+// coastline dots in the same cells, that grows as the pin expands.
+func (a mapArt) drawRing(scr uv.Screen, area uv.Rectangle, coast *braille.Canvas, dx, dy int) {
+	r := pinRingRest + pinRingExpand*a.pinGrow
+	// A small canvas around the pin, aligned to cells, big enough for the ring.
+	const pad = 3 // cells each side
+	cx, cy := dx/2-pad, dy/4-pad
+	ring := braille.New(2*pad+1, 2*pad+1)
+	ring.Circle(float64(dx-cx*2)+0.5, float64(dy-cy*4)+0.5, r)
+
+	cell := uv.Cell{Width: 1}
+	cols, rows := ring.Size()
+	for row := range rows {
+		for col := range cols {
+			bits := ring.Bits(col, row)
+			if bits == 0 {
+				continue
+			}
+			x, y := cx+col, cy+row
+			if x < 0 || y < 0 || x >= area.Dx() || y >= area.Dy() {
+				continue
+			}
+			sx, sy := area.Min.X+x, area.Min.Y+y
+			cell.Content = string(braille.RuneOf(bits | coast.Bits(x, y)))
+			cell.Style = uv.Style{Fg: colPin, Bg: beneath(scr, sx, sy)}
+			scr.SetCell(sx, sy, &cell)
+		}
 	}
 }
 
@@ -283,6 +337,11 @@ func (m *model) mapBody() bloom.Child {
 			title = "Around " + m.loc.Display()
 		}
 	}
+	if p := m.pin; p != nil {
+		art.pin = &p.at
+		art.pinLabel = p.label(m.unit)
+		art.pinGrow = max(m.pinPulse.Progress(), m.pinGlow.Progress())
+	}
 	if m.mapZoom > 0 {
 		title += fmt.Sprintf("  ·  zoom ×%d", 1<<m.mapZoom)
 	}
@@ -293,13 +352,16 @@ func (m *model) mapBody() bloom.Child {
 			bloom.Space(),
 			bloom.View(str(m.mapLegend(field, ramp))),
 		),
-		bloom.Fill(bloom.Drawable(art).ID(mapNode).On(
+		bloom.Fill(m.mapOverlay(bloom.Drawable(art).ID(mapNode).On(
 			on.ClickAt(func(e on.Event) tea.Cmd {
+				if m.onPin(e.X, e.Y) {
+					return m.openDetail() // clicking the pin opens its details
+				}
 				p, ok := m.mapPointAt(e.X, e.Y)
 				if !ok {
 					return nil
 				}
-				return m.setQuery(fmt.Sprintf("%.4f,%.4f", p.Lat, p.Lon))
+				return m.dropPin(p)
 			}),
 			on.Scroll(func(_, dy int) tea.Cmd {
 				m.zoomMap(-dy) // wheel up (dy < 0) zooms in
@@ -307,7 +369,8 @@ func (m *model) mapBody() bloom.Child {
 			}),
 			on.Hover(func(over bool) tea.Cmd {
 				if !over {
-					m.mapHover = nil
+					m.mapHover, m.pinHover = nil, false
+					return m.syncPeek()
 				}
 				return nil
 			}),
@@ -317,11 +380,20 @@ func (m *model) mapBody() bloom.Child {
 				} else {
 					m.mapHover = nil
 				}
-				return nil
+				m.pinHover = m.onPin(e.X, e.Y)
+				return m.syncPeek()
 			}),
-		)),
+		))),
 		bloom.Text(m.mapStatus()).Style(mutedStyle).Truncate(),
 	)
+}
+
+// mapOverlay puts the pin's quick view over the map, when it's shown.
+func (m *model) mapOverlay(base bloom.Child) bloom.Child {
+	if peek := m.peekLayer(); peek != nil {
+		return bloom.Overlay(base, *peek)
+	}
+	return base
 }
 
 // mapLegend shows the overlay's name and a color bar from its lowest to its
@@ -365,7 +437,10 @@ func (m *model) mapLegend(field *heatmap.Field, ramp heatmap.Ramp) string {
 func (m *model) mapStatus() string {
 	p := m.mapHover
 	if p == nil {
-		return "Click anywhere to see its weather."
+		if m.pin != nil {
+			return "Hover the pin for a quick look · v or click it for details · esc removes it."
+		}
+		return "Click anywhere to drop a pin."
 	}
 	s := formatLat(p.Lat) + "  " + formatLon(p.Lon)
 	if st := m.heat[viewKey(m.mapView())]; st != nil && !st.loading && st.err == nil {

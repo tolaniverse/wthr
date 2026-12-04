@@ -44,6 +44,10 @@ func (c *Client) Report(ctx context.Context, loc weather.Location) (weather.Repo
 		return weather.Report{}, fmt.Errorf("wttr.in: %w", err)
 	}
 	rep.Location = loc
+	if loc.Name == "" { // coordinates: name them after the nearest place
+		rep.Location.Name, rep.Location.Region, rep.Location.Country =
+			rep.Nearest.Name, rep.Nearest.Region, rep.Nearest.Country
+	}
 	return rep, nil
 }
 
@@ -51,6 +55,16 @@ func (c *Client) Report(ctx context.Context, loc weather.Location) (weather.Repo
 type j1Response struct {
 	CurrentCondition []j1Current `json:"current_condition"`
 	Weather          []j1Day     `json:"weather"`
+	NearestArea      []j1Area    `json:"nearest_area"`
+}
+
+// j1Area is a named place. At sea wttr.in sends an empty object.
+type j1Area struct {
+	AreaName  j1Value `json:"areaName"`
+	Region    j1Value `json:"region"`
+	Country   j1Value `json:"country"`
+	Latitude  string  `json:"latitude"`
+	Longitude string  `json:"longitude"`
 }
 
 type j1Value []struct {
@@ -137,6 +151,14 @@ func (r j1Response) toReport() (weather.Report, error) {
 			WindKmph:     p.int("windspeedKmph", cc.WindspeedKmph),
 			WindDir:      cc.Winddir16Point,
 		},
+	}
+
+	if len(r.NearestArea) > 0 && r.NearestArea[0].AreaName.String() != "" {
+		a := r.NearestArea[0]
+		rep.Nearest = weather.Location{
+			Name: a.AreaName.String(), Region: a.Region.String(), Country: a.Country.String(),
+			Lat: p.float("nearest latitude", a.Latitude), Lon: p.float("nearest longitude", a.Longitude),
+		}
 	}
 
 	for _, d := range r.Weather {

@@ -220,38 +220,6 @@ func TestMapZoomKeys(t *testing.T) {
 	}
 }
 
-func TestMapClickLoadsThatPlace(t *testing.T) {
-	m := newMapModel(t, &gridFake{})
-	openMap(m)
-	m.View() // draw a frame so bloom knows where the map is
-
-	r, ok := m.ui.Frame().Rect(mapNode)
-	if !ok {
-		t.Fatal("map not on screen")
-	}
-	// Click the cell where Nairobi is drawn.
-	nairobi := worldmap.Point{Lat: -1.29, Lon: 36.82}
-	x0, y0, w, h := mapFit(r.Dx(), r.Dy(), m.mapView())
-	px, py, _ := m.mapView().Pixel(nairobi, w, h)
-	m.ui.ClickAt(r.Min.X+(x0+px)/2, r.Min.Y+(y0+py)/4)
-
-	loc, ok := weather.ParseCoords(m.query)
-	if !ok || !m.locating {
-		t.Fatalf("click should look up coordinates, query = %q", m.query)
-	}
-	// A cell is 2×4 dots of ~1.5° each at this size.
-	if math.Abs(loc.Lat-nairobi.Lat) > 4 || math.Abs(loc.Lon-nairobi.Lon) > 3 {
-		t.Errorf("clicked %v, got %.2f,%.2f", nairobi, loc.Lat, loc.Lon)
-	}
-
-	// A click below the drawn map does nothing.
-	before := m.query
-	m.ui.ClickAt(r.Min.X+r.Dx()/2, r.Max.Y-1)
-	if (y0+h+3)/4 < r.Dy() && m.query != before {
-		t.Error("a click outside the map should be ignored")
-	}
-}
-
 func TestMapPoint(t *testing.T) {
 	v := worldmap.DefaultView
 	// 72×15 cells = 144×60 dots; the map fits 144×57 dots at 2.5° each.

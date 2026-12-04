@@ -88,3 +88,46 @@ func TestReportErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestReportNamesCoordinates(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/lagos.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(fixture) })
+
+	rep, err := c.Report(context.Background(), weather.Location{Lat: 6.45, Lon: 3.39})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Nearest.Name != "Lagos" || rep.Nearest.Country != "Nigeria" || rep.Nearest.Lat != 6.453 {
+		t.Errorf("Nearest = %+v", rep.Nearest)
+	}
+	if rep.Location.Display() != "Lagos, Nigeria" || rep.Location.Lat != 6.45 {
+		t.Errorf("unnamed location should take the nearest name but keep its coordinates: %+v", rep.Location)
+	}
+
+	// A named location keeps its own name.
+	rep, _ = c.Report(context.Background(), lagos)
+	if rep.Location != lagos {
+		t.Errorf("named location changed: %+v", rep.Location)
+	}
+}
+
+func TestReportAtSea(t *testing.T) {
+	// wttr.in sends an empty nearest_area over open water.
+	body := `{"current_condition":[{"temp_C":"16","FeelsLikeC":"15","weatherCode":"266","weatherDesc":[{"value":"Light drizzle"}],
+		"humidity":"90","cloudcover":"100","precipMM":"0.1","pressure":"1012","uvIndex":"0","visibility":"10","windspeedKmph":"30","winddir16Point":"W"}],
+		"nearest_area":[{}],"weather":[]}`
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+	rep, err := c.Report(context.Background(), weather.Location{Lat: 51, Lon: -30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Nearest != (weather.Location{}) || rep.Location.Name != "" {
+		t.Errorf("at sea there is no nearest place: %+v / %+v", rep.Nearest, rep.Location)
+	}
+	if rep.Location.Display() != "51.00°N 30.00°W" || rep.Current.Condition.Kind != weather.Drizzle {
+		t.Errorf("Display = %q, condition %+v", rep.Location.Display(), rep.Current.Condition)
+	}
+}

@@ -64,7 +64,7 @@ func (m *model) layout() bloom.Child {
 		Margin(1).
 		Presence(m.toast, fx.Slide{From: bloom.Right})
 
-	return bloom.Overlay(base, search, toast)
+	return bloom.Overlay(base, search, m.detailLayer(), toast)
 }
 
 func (m *model) header() bloom.Child {
@@ -106,7 +106,7 @@ func (m *model) help() string {
 	case tabMoon:
 		h = " [/] day · space animate · 0 today ·" + h
 	case tabMap:
-		h = " click: weather there · o overlay · +/- zoom · 0 world ·" + h
+		h = " click: pin · v details · o overlay · +/- zoom · 0 world ·" + h
 	}
 	return h
 }

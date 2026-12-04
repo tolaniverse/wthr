@@ -91,6 +91,18 @@ type model struct {
 	heat     map[string]*heatState
 	outline  *outlineCache
 
+	// A pin dropped on the map, the pointer over it or its quick view, and
+	// the animations for the quick view, the pin's expand, and the detail modal.
+	pin       *pin
+	pinSeq    int
+	pinHover  bool
+	peekHover bool
+	peek      anim.Presence
+	pinPulse  anim.Presence // the expand when a pin is dropped
+	pinGlow   anim.Presence // the expand while hovered
+	detail    anim.Presence
+	focus     bloom.Focus
+
 	search    anim.Presence
 	input     textinput.Model
 	toast     anim.Presence
@@ -117,6 +129,10 @@ func newModel(ctx context.Context, deps Deps, opts Options) *model {
 		shimmer:      anim.NewLoop(1400 * time.Millisecond),
 		cycle:        anim.NewTicker(),
 		heat:         map[string]*heatState{},
+		peek:         anim.NewPresence(anim.Duration(140 * time.Millisecond)),
+		pinPulse:     anim.NewPresence(anim.Duration(220 * time.Millisecond)),
+		pinGlow:      anim.NewPresence(anim.Duration(180 * time.Millisecond)),
+		detail:       anim.NewPresence(anim.Duration(180 * time.Millisecond)),
 		outline:      &outlineCache{},
 	}
 }
@@ -143,6 +159,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case reportMsg:
 		if msg.seq == m.seq {
 			m.report = result[weather.Report]{val: msg.rep, err: msg.err, done: true}
+			if m.loc != nil && m.loc.Name == "" && msg.err == nil {
+				named := *m.loc // chosen by coordinates: take the report's place name
+				named.Name, named.Region, named.Country = msg.rep.Location.Name, msg.rep.Location.Region, msg.rep.Location.Country
+				m.loc = &named
+			}
 			cmd = m.loaded(msg.err)
 		}
 	case forecastMsg:
@@ -157,18 +178,34 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case heatMsg:
 		cmd = m.heatLoaded(msg)
+	case pinReportMsg, pinForecastMsg:
+		m.pinLoaded(msg)
 	default:
 		if m.search.Shown() { // let the text input see cursor blinks
 			m.input, cmd = m.input.Update(msg)
 		}
 	}
-	return m, tea.Batch(cmd, m.ensureHeat(), m.ui.Update(msg), anim.Update(msg, &m.search, &m.toast, &m.shimmer, &m.cycle))
+	return m, tea.Batch(cmd, m.ensureHeat(), m.ui.Update(msg), anim.Update(msg, &m.search, &m.toast, &m.shimmer, &m.cycle, &m.peek, &m.pinPulse, &m.pinGlow, &m.detail))
 }
 
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	k := msg.String()
 	if k == "ctrl+c" {
 		return tea.Quit
+	}
+	if m.detail.Shown() {
+		// The modal owns the keyboard: tab moves between its buttons, enter
+		// presses one, esc closes it.
+		if cmd, ok := m.focus.Update(msg, m.ui.Frame()); ok {
+			return cmd
+		}
+		if k == "esc" || k == "q" {
+			return m.closeDetail()
+		}
+		return nil
+	}
+	if m.tab == tabMap && m.pin != nil && k == "esc" {
+		return m.clearPin()
 	}
 	if m.search.Shown() {
 		switch k {
@@ -209,7 +246,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case tabMoon:
 		return m.moonKey(k)
 	case tabMap:
-		m.mapKey(k)
+		return m.mapKey(k)
 	}
 	return nil
 }
@@ -288,7 +325,7 @@ func (m *model) refresh() tea.Cmd {
 	m.seq++
 	m.report, m.forecast, m.history = result[weather.Report]{}, result[[]weather.Day]{}, result[[]weather.Day]{}
 	clear(m.heat)
-	return m.fetchAll(m.seq, *m.loc)
+	return tea.Batch(m.fetchAll(m.seq, *m.loc), m.fetchPin())
 }
 
 func (m *model) loaded(err error) tea.Cmd {
