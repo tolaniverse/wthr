@@ -89,7 +89,7 @@ func (m *model) header() bloom.Child {
 
 func (m *model) tabBar() bloom.Child {
 	tabs := make([]bloom.Child, 0, tabCount)
-	for t := range tabCount {
+	for t := range m.tabCount() {
 		style := tabStyle
 		if t == m.tab {
 			style = tabOnStyle
@@ -102,8 +102,11 @@ func (m *model) tabBar() bloom.Child {
 
 func (m *model) help() string {
 	h := " ←/→ tabs · / city · u units · r refresh · q quit"
-	if m.tab == tabMoon {
+	switch m.tab {
+	case tabMoon:
 		h = " [/] day · space animate · 0 today ·" + h
+	case tabMap:
+		h = " click: weather there · o overlay · +/- zoom · 0 world ·" + h
 	}
 	return h
 }
@@ -119,6 +122,8 @@ func (m *model) body() bloom.Child {
 		return m.historyBody()
 	case tabMoon:
 		return m.moonBody()
+	case tabMap:
+		return m.mapBody()
 	}
 	return m.nowBody()
 }

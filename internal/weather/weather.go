@@ -85,6 +85,14 @@ type Day struct {
 	Astro           Astronomy
 }
 
+// Sample is the current temperature and cloud cover at one point, for maps.
+type Sample struct {
+	Lat, Lon float64
+	Temp     Temperature
+	CloudPct float64
+	OK       bool // false when the provider had no data for the point
+}
+
 // Report is what a provider returns for a location.
 type Report struct {
 	Location Location

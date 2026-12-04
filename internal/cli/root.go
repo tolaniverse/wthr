@@ -31,6 +31,9 @@ type (
 	historian interface {
 		History(ctx context.Context, loc weather.Location, from, to time.Time) ([]weather.Day, error)
 	}
+	gridder interface {
+		Grid(ctx context.Context, pts []weather.Location) ([]weather.Sample, error)
+	}
 )
 
 type app struct {
@@ -41,6 +44,7 @@ type app struct {
 	reporter   reporter   // wttr.in: current conditions, astronomy
 	forecaster forecaster // Open-Meteo
 	historian  historian  // Open-Meteo archive
+	gridder    gridder    // Open-Meteo, many points at once (map overlays)
 	now        func() time.Time
 }
 
@@ -53,6 +57,7 @@ func NewRoot(version string) *cobra.Command {
 		reporter:   wttr.New(ua),
 		forecaster: om,
 		historian:  om,
+		gridder:    om,
 		now:        time.Now,
 	}
 

@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/tolaniverse/wthr/internal/weather"
+	"github.com/tolaniverse/wthr/internal/worldmap"
 )
 
 // Deps are the data sources and clock the app uses.
@@ -20,13 +21,15 @@ type Deps struct {
 	Reporter   Reporter
 	Forecaster Forecaster
 	Historian  Historian
+	Gridder    Gridder // optional: map overlays
 	Now        func() time.Time
 }
 
 // Options are the starting preferences.
 type Options struct {
-	City string // empty opens the city search
-	Unit weather.Unit
+	City         string // empty opens the city search
+	Unit         weather.Unit
+	Experimental bool // adds the Map tab
 }
 
 // Run starts the app and blocks until the user quits or ctx is cancelled.
@@ -45,10 +48,11 @@ const (
 	tabForecast
 	tabHistory
 	tabMoon
+	tabMap // experimental
 	tabCount
 )
 
-var tabNames = [tabCount]string{"Now", "Forecast", "History", "Moon"}
+var tabNames = [tabCount]string{"Now", "Forecast", "History", "Moon", "Map"}
 
 // moonCycleRate is how many days the moon advances per second while cycling.
 const moonCycleRate = 3.0
@@ -60,8 +64,9 @@ type model struct {
 
 	width, height int
 
-	tab  tab
-	unit weather.Unit
+	tab          tab
+	unit         weather.Unit
+	experimental bool
 
 	// Location. seq increases on every new query so late replies can be dropped.
 	query    string
@@ -78,6 +83,14 @@ type model struct {
 	moonDays float64
 	cycle    anim.Ticker
 
+	// Map tab: zoom level, the coordinates under the pointer, the overlay
+	// shown, overlay data per view, and the last coastline drawing.
+	mapZoom  int
+	mapHover *worldmap.Point
+	mapLayer layer
+	heat     map[string]*heatState
+	outline  *outlineCache
+
 	search    anim.Presence
 	input     textinput.Model
 	toast     anim.Presence
@@ -92,16 +105,19 @@ func newModel(ctx context.Context, deps Deps, opts Options) *model {
 	in.SetWidth(36)
 
 	return &model{
-		ctx:     ctx,
-		deps:    deps,
-		ui:      bloom.New(),
-		unit:    opts.Unit,
-		query:   opts.City,
-		input:   in,
-		search:  anim.NewPresence(anim.Duration(160 * time.Millisecond)),
-		toast:   anim.NewPresence(),
-		shimmer: anim.NewLoop(1400 * time.Millisecond),
-		cycle:   anim.NewTicker(),
+		ctx:          ctx,
+		deps:         deps,
+		ui:           bloom.New(),
+		unit:         opts.Unit,
+		experimental: opts.Experimental,
+		query:        opts.City,
+		input:        in,
+		search:       anim.NewPresence(anim.Duration(160 * time.Millisecond)),
+		toast:        anim.NewPresence(),
+		shimmer:      anim.NewLoop(1400 * time.Millisecond),
+		cycle:        anim.NewTicker(),
+		heat:         map[string]*heatState{},
+		outline:      &outlineCache{},
 	}
 }
 
@@ -139,12 +155,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.history = result[[]weather.Day]{val: msg.days, err: msg.err, done: true}
 			cmd = m.loaded(msg.err)
 		}
+	case heatMsg:
+		cmd = m.heatLoaded(msg)
 	default:
 		if m.search.Shown() { // let the text input see cursor blinks
 			m.input, cmd = m.input.Update(msg)
 		}
 	}
-	return m, tea.Batch(cmd, m.ui.Update(msg), anim.Update(msg, &m.search, &m.toast, &m.shimmer, &m.cycle))
+	return m, tea.Batch(cmd, m.ensureHeat(), m.ui.Update(msg), anim.Update(msg, &m.search, &m.toast, &m.shimmer, &m.cycle))
 }
 
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
@@ -168,15 +186,18 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return cmd
 	}
 
+	n := m.tabCount()
 	switch k {
 	case "q", "esc":
 		return tea.Quit
 	case "right", "l", "tab":
-		m.tab = (m.tab + 1) % tabCount
+		m.tab = (m.tab + 1) % n
 	case "left", "h", "shift+tab":
-		m.tab = (m.tab + tabCount - 1) % tabCount
-	case "1", "2", "3", "4":
-		m.tab = tab(k[0] - '1')
+		m.tab = (m.tab + n - 1) % n
+	case "1", "2", "3", "4", "5":
+		if t := tab(k[0] - '1'); t < n {
+			m.tab = t
+		}
 	case "u":
 		m.unit = (m.unit + 1) % 3
 	case "/", "c":
@@ -184,10 +205,21 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "r":
 		return m.refresh()
 	}
-	if m.tab == tabMoon {
+	switch m.tab {
+	case tabMoon:
 		return m.moonKey(k)
+	case tabMap:
+		m.mapKey(k)
 	}
 	return nil
+}
+
+// tabCount is how many tabs are shown: the Map tab is experimental.
+func (m *model) tabCount() tab {
+	if m.experimental {
+		return tabCount
+	}
+	return tabMap
 }
 
 func (m *model) moonKey(k string) tea.Cmd {
@@ -255,6 +287,7 @@ func (m *model) refresh() tea.Cmd {
 	}
 	m.seq++
 	m.report, m.forecast, m.history = result[weather.Report]{}, result[[]weather.Day]{}, result[[]weather.Day]{}
+	clear(m.heat)
 	return m.fetchAll(m.seq, *m.loc)
 }
 

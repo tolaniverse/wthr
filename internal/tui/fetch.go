@@ -23,6 +23,9 @@ type (
 	Historian interface {
 		History(ctx context.Context, loc weather.Location, from, to time.Time) ([]weather.Day, error)
 	}
+	Gridder interface {
+		Grid(ctx context.Context, pts []weather.Location) ([]weather.Sample, error)
+	}
 )
 
 const (

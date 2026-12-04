@@ -1,0 +1,405 @@
+package tui
+
+import (
+	"fmt"
+	"image/color"
+	"math"
+	"strings"
+
+	"bloomfx.dev/bloom"
+	"bloomfx.dev/bloom/on"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
+
+	"github.com/tolaniverse/wthr/internal/braille"
+	"github.com/tolaniverse/wthr/internal/heatmap"
+	"github.com/tolaniverse/wthr/internal/weather"
+	"github.com/tolaniverse/wthr/internal/worldmap"
+)
+
+// layer is what the Map tab shades the map with.
+type layer int
+
+const (
+	layerTemp layer = iota
+	layerClouds
+	layerNone
+	layerCount
+)
+
+var layerNames = [layerCount]string{"Temperature", "Cloud cover", "Outline only"}
+
+// Heat samples: a heatGridX×heatGridY grid over the visible map, fetched in
+// one request and interpolated between. 128 points keeps each view well
+// inside Open-Meteo's free-tier limits.
+const (
+	heatGridX = 16
+	heatGridY = 8
+)
+
+// heatState is the overlay data for one view.
+type heatState struct {
+	loading bool
+	temp    heatmap.Field // °C
+	clouds  heatmap.Field // %
+	err     error
+}
+
+type heatMsg struct {
+	key     string
+	samples []weather.Sample
+	err     error
+}
+
+func viewKey(v worldmap.View) string {
+	return fmt.Sprintf("%.3f,%.3f,%.3f,%.3f", v.North, v.South, v.West, v.East)
+}
+
+// ensureHeat starts fetching overlay data for the visible view if the Map
+// tab shows an overlay and the data isn't loaded or loading.
+func (m *model) ensureHeat() tea.Cmd {
+	if m.tab != tabMap || m.mapLayer == layerNone || m.deps.Gridder == nil {
+		return nil
+	}
+	v := m.mapView()
+	key := viewKey(v)
+	if _, ok := m.heat[key]; ok {
+		return nil
+	}
+	m.heat[key] = &heatState{loading: true}
+	return m.fetchHeat(v)
+}
+
+// fetchHeat requests overlay samples on a grid over v.
+func (m *model) fetchHeat(v worldmap.View) tea.Cmd {
+	key := viewKey(v)
+	grid := heatmap.GridPoints(heatGridX, heatGridY)
+	pts := make([]weather.Location, len(grid))
+	for i, g := range grid {
+		p := v.LatLon(g[0], g[1], 1, 1)
+		pts[i] = weather.Location{Lat: p.Lat, Lon: p.Lon}
+	}
+	ctx, gridder := m.ctx, m.deps.Gridder
+	return func() tea.Msg {
+		samples, err := gridder.Grid(ctx, pts)
+		return heatMsg{key: key, samples: samples, err: err}
+	}
+}
+
+func (m *model) heatLoaded(msg heatMsg) tea.Cmd {
+	st, ok := m.heat[msg.key]
+	if !ok {
+		return nil // cleared by a refresh since
+	}
+	st.loading, st.err = false, msg.err
+	if msg.err != nil {
+		return m.notify("map overlay: " + msg.err.Error())
+	}
+	temp := heatmap.Field{NX: heatGridX, NY: heatGridY, Values: make([]float64, len(msg.samples))}
+	clouds := heatmap.Field{NX: heatGridX, NY: heatGridY, Values: make([]float64, len(msg.samples))}
+	for i, s := range msg.samples {
+		temp.Values[i], clouds.Values[i] = math.NaN(), math.NaN()
+		if s.OK {
+			temp.Values[i], clouds.Values[i] = s.Temp.In(weather.Celsius), s.CloudPct
+		}
+	}
+	st.temp, st.clouds = temp, clouds
+	return nil
+}
+
+// overlay returns the field and ramp to shade the current view with, if loaded.
+func (m *model) overlay() (*heatmap.Field, heatmap.Ramp) {
+	st, ok := m.heat[viewKey(m.mapView())]
+	if !ok || st.loading || st.err != nil {
+		return nil, nil
+	}
+	switch m.mapLayer {
+	case layerTemp:
+		return &st.temp, heatmap.Temperature
+	case layerClouds:
+		return &st.clouds, heatmap.Clouds
+	}
+	return nil, nil
+}
+
+func (m *model) mapKey(k string) {
+	switch k {
+	case "+", "=":
+		m.zoomMap(1)
+	case "-", "_":
+		m.zoomMap(-1)
+	case "0":
+		m.mapZoom = 0
+	case "o":
+		m.mapLayer = (m.mapLayer + 1) % layerCount
+	}
+}
+
+func (m *model) zoomMap(by int) {
+	m.mapZoom = min(max(m.mapZoom+by, 0), worldmap.MaxZoom)
+}
+
+// mapView is the part of the world the Map tab shows: zoomed in around the
+// chosen city, or the whole world.
+func (m *model) mapView() worldmap.View {
+	c := worldmap.Point{Lat: 20}
+	if m.loc != nil {
+		c = worldmap.Point{Lat: m.loc.Lat, Lon: m.loc.Lon}
+	}
+	return worldmap.Zoom(c, m.mapZoom)
+}
+
+// mapFit places a view in a cols×rows cell area, in braille dots (2×4 per
+// cell): the map is w×h dots starting at dot (x0, y0), on cell boundaries,
+// centred, with square degrees.
+func mapFit(cols, rows int, v worldmap.View) (x0, y0, w, h int) {
+	w, h = v.Fit(cols*2, rows*4)
+	return (cols - (w+1)/2) / 2 * 2, (rows - (h+3)/4) / 2 * 4, w, h
+}
+
+// mapPoint converts a cell inside a cols×rows map area to coordinates;
+// ok is false outside the drawn map.
+func mapPoint(cols, rows, x, y int, v worldmap.View) (worldmap.Point, bool) {
+	x0, y0, w, h := mapFit(cols, rows, v)
+	px, py := float64(2*x+1-x0), float64(4*y+2-y0) // the cell's centre, in dots
+	if px < 0 || px >= float64(w) || py < 0 || py >= float64(h) {
+		return worldmap.Point{}, false
+	}
+	return v.LatLon(px, py, w, h), true
+}
+
+// outlineCache keeps the last coastline drawing; redrawing 60,000 points on
+// every mouse move would be wasteful.
+type outlineCache struct {
+	key    string
+	canvas *braille.Canvas
+}
+
+func (c *outlineCache) get(v worldmap.View, cols, rows int) *braille.Canvas {
+	key := fmt.Sprintf("%s/%dx%d", viewKey(v), cols, rows)
+	if c.key != key {
+		x0, y0, w, h := mapFit(cols, rows, v)
+		c.canvas = braille.New(cols, rows)
+		worldmap.Outline(c.canvas, v, x0, y0, w, h)
+		c.key = key
+	}
+	return c.canvas
+}
+
+var (
+	colCoast       color.Color = lipgloss.Color("#9CCB8A") // outline with no overlay
+	colCoastOnHeat color.Color = lipgloss.Color("#F2F2F2") // outline over a heatmap
+	colMarker      color.Color = lipgloss.Color("#FF4D4D")
+	colLabelFg     color.Color = lipgloss.Color("#FFFFFF")
+	colLabelBg     color.Color = lipgloss.Color("#B23A48")
+)
+
+// mapArt draws coastlines as braille dots over an optional heatmap, which
+// colors each cell's background, with a labelled marker.
+type mapArt struct {
+	view    worldmap.View
+	outline *outlineCache
+	field   *heatmap.Field
+	ramp    heatmap.Ramp
+	mark    *worldmap.Point
+	label   string
+}
+
+func (a mapArt) Draw(scr uv.Screen, area uv.Rectangle) {
+	cols, rows := area.Dx(), area.Dy()
+	x0, y0, w, h := mapFit(cols, rows, a.view)
+	if w < 8 || h < 8 {
+		return
+	}
+	canvas := a.outline.get(a.view, cols, rows)
+
+	coast := colCoast
+	if a.field != nil {
+		coast = colCoastOnHeat
+	}
+	cell := uv.Cell{Width: 1}
+	for row := y0 / 4; row < min(rows, (y0+h+3)/4); row++ {
+		for col := x0 / 2; col < min(cols, (x0+w+1)/2); col++ {
+			cell.Content, cell.Style = " ", uv.Style{}
+			if r := canvas.Rune(col, row); r != 0 {
+				cell.Content, cell.Style.Fg = string(r), coast
+			}
+			if a.field != nil {
+				fx := (float64(2*col+1) - float64(x0)) / float64(w)
+				fy := (float64(4*row+2) - float64(y0)) / float64(h)
+				if v := a.field.At(fx, fy); !math.IsNaN(v) {
+					cell.Style.Bg = a.ramp.At(v)
+				}
+			}
+			if cell.Content == " " && cell.Style.Bg == nil {
+				continue // leave the cell as it is
+			}
+			scr.SetCell(area.Min.X+col, area.Min.Y+row, &cell)
+		}
+	}
+
+	if a.mark == nil {
+		return
+	}
+	px, py, ok := a.view.Pixel(*a.mark, w, h)
+	if !ok {
+		return
+	}
+	mx, my := area.Min.X+(x0+px)/2, area.Min.Y+(y0+py)/4
+	marker := uv.Cell{Width: 1, Content: "●", Style: uv.Style{Fg: colMarker, Bg: beneath(scr, mx, my)}}
+	scr.SetCell(mx, my, &marker)
+	if a.label == "" {
+		return
+	}
+	// The label goes right of the marker, or left of it near the right edge.
+	text := []rune(" " + a.label + " ")
+	x := mx + 2
+	if x+len(text) > area.Max.X {
+		x = mx - 1 - len(text)
+	}
+	label := uv.Cell{Width: 1, Style: uv.Style{Fg: colLabelFg, Bg: colLabelBg}}
+	for i, r := range text {
+		label.Content = string(r)
+		scr.SetCell(x+i, my, &label)
+	}
+}
+
+var mapNode = bloom.NewID("map")
+
+func (m *model) mapBody() bloom.Child {
+	v := m.mapView()
+	field, ramp := m.overlay()
+	art := mapArt{view: v, outline: m.outline, field: field, ramp: ramp}
+
+	title := "World"
+	if m.loc != nil {
+		art.mark = &worldmap.Point{Lat: m.loc.Lat, Lon: m.loc.Lon}
+		art.label = m.loc.Name
+		if m.report.done && m.report.err == nil {
+			art.label += " " + m.report.val.Current.Temp.Format(m.unit)
+		}
+		if m.mapZoom > 0 {
+			title = "Around " + m.loc.Display()
+		}
+	}
+	if m.mapZoom > 0 {
+		title += fmt.Sprintf("  ·  zoom ×%d", 1<<m.mapZoom)
+	}
+
+	return bloom.Column(
+		bloom.Row(
+			bloom.Text(title).Style(lipgloss.NewStyle().Bold(true)).Truncate(),
+			bloom.Space(),
+			bloom.View(str(m.mapLegend(field, ramp))),
+		),
+		bloom.Fill(bloom.Drawable(art).ID(mapNode).On(
+			on.ClickAt(func(e on.Event) tea.Cmd {
+				p, ok := m.mapPointAt(e.X, e.Y)
+				if !ok {
+					return nil
+				}
+				return m.setQuery(fmt.Sprintf("%.4f,%.4f", p.Lat, p.Lon))
+			}),
+			on.Scroll(func(_, dy int) tea.Cmd {
+				m.zoomMap(-dy) // wheel up (dy < 0) zooms in
+				return nil
+			}),
+			on.Hover(func(over bool) tea.Cmd {
+				if !over {
+					m.mapHover = nil
+				}
+				return nil
+			}),
+			on.Mouse(func(e on.Event) tea.Cmd {
+				if p, ok := m.mapPointAt(e.X, e.Y); ok {
+					m.mapHover = &p
+				} else {
+					m.mapHover = nil
+				}
+				return nil
+			}),
+		)),
+		bloom.Text(m.mapStatus()).Style(mutedStyle).Truncate(),
+	)
+}
+
+// mapLegend shows the overlay's name and a color bar from its lowest to its
+// highest value in view, or what's happening if it isn't shown.
+func (m *model) mapLegend(field *heatmap.Field, ramp heatmap.Ramp) string {
+	name := layerNames[m.mapLayer]
+	switch {
+	case m.mapLayer == layerNone:
+		return mutedStyle.Render(name + "  (o: overlay)")
+	case m.deps.Gridder == nil:
+		return mutedStyle.Render(name + " unavailable")
+	case field == nil:
+		if st := m.heat[viewKey(m.mapView())]; st != nil && st.err != nil {
+			return lipgloss.NewStyle().Foreground(alert).Render(name + " failed to load (r: retry)")
+		}
+		return mutedStyle.Render("loading " + strings.ToLower(name) + "…")
+	}
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, v := range field.Values {
+		if !math.IsNaN(v) {
+			lo, hi = math.Min(lo, v), math.Max(hi, v)
+		}
+	}
+	if math.IsInf(lo, 0) {
+		return mutedStyle.Render(name + ": no data here")
+	}
+	format := func(v float64) string { return fmt.Sprintf("%.0f%%", v) }
+	if m.mapLayer == layerTemp {
+		format = func(v float64) string { return weather.FromCelsius(v).Format(m.unit) }
+	}
+	const width = 16
+	var bar strings.Builder
+	for i := range width {
+		v := lo + (hi-lo)*float64(i)/float64(width-1)
+		bar.WriteString(lipgloss.NewStyle().Background(ramp.At(v)).Render(" "))
+	}
+	return fmt.Sprintf("%s  %s %s %s ", name, format(lo), bar.String(), format(hi))
+}
+
+// mapStatus describes the point under the pointer, or how to use the map.
+func (m *model) mapStatus() string {
+	p := m.mapHover
+	if p == nil {
+		return "Click anywhere to see its weather."
+	}
+	s := formatLat(p.Lat) + "  " + formatLon(p.Lon)
+	if st := m.heat[viewKey(m.mapView())]; st != nil && !st.loading && st.err == nil {
+		fx, fy := m.mapView().Fraction(*p)
+		if t := st.temp.At(fx, fy); !math.IsNaN(t) {
+			s += "  ·  ≈" + weather.FromCelsius(t).Format(m.unit)
+		}
+		if c := st.clouds.At(fx, fy); !math.IsNaN(c) {
+			s += fmt.Sprintf("  ·  clouds ≈%.0f%%", c)
+		}
+	}
+	return s
+}
+
+// mapPointAt converts a cell relative to the map node to coordinates, using
+// the map's size in the last frame drawn.
+func (m *model) mapPointAt(x, y int) (worldmap.Point, bool) {
+	r, ok := m.ui.Frame().Rect(mapNode)
+	if !ok {
+		return worldmap.Point{}, false
+	}
+	return mapPoint(r.Dx(), r.Dy(), x, y, m.mapView())
+}
+
+func formatLat(lat float64) string {
+	if lat < 0 {
+		return fmt.Sprintf("%.2f°S", -lat)
+	}
+	return fmt.Sprintf("%.2f°N", lat)
+}
+
+func formatLon(lon float64) string {
+	if lon < 0 {
+		return fmt.Sprintf("%.2f°W", -lon)
+	}
+	return fmt.Sprintf("%.2f°E", lon)
+}
