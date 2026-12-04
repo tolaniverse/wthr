@@ -25,6 +25,10 @@ wthr forecast -c Lagos --days 16  # up to 16 days (or --weeks 1|2)
 wthr history -c Lagos --days 30   # observed weather, ending yesterday
 wthr history -c Lagos --from 1990-01-01 --to 1990-01-31   # back to 1940
 
+wthr moon                         # phase, computed locally, drawn in pixels
+wthr moon -c Lagos                # + moonrise/moonset, hemisphere-correct drawing
+wthr moon --date 2027-01-01 --size 30
+
 wthr config set city "Lagos, Nigeria"   # default city
 wthr config set unit f                  # default unit
 wthr config path                        # where preferences are stored
