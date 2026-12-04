@@ -9,11 +9,12 @@ permissions:
   contents: read
 
 jobs:
+  # Releases wait for these.
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -23,6 +24,20 @@ jobs:
       - name: Check formatting
         if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...
+
+  # macOS runners can sit in GitHub's queue until the job is cancelled, so
+  # releases don't wait for this one; a failure still shows on the commit.
+  # (Release binaries are cross-compiled on Linux.)
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
 
