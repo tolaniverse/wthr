@@ -1,0 +1,6 @@
+/wthr
+/wthr.exe
+/dist/
+*.test
+*.out
+.DS_Store
