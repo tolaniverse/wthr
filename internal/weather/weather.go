@@ -50,12 +50,6 @@ func ParseCoords(s string) (loc Location, ok bool) {
 	return Location{Name: fmt.Sprintf("%.4f, %.4f", lat, lon), Lat: lat, Lon: lon}, true
 }
 
-// Condition is a weather condition. Code uses the WorldWeatherOnline code set.
-type Condition struct {
-	Code        int
-	Description string
-}
-
 // Current is the current observation.
 type Current struct {
 	Temp         Temperature
@@ -79,11 +73,16 @@ type Astronomy struct {
 	MoonIllumination  int
 }
 
-// Day is a daily forecast.
+// Day is one day of forecast or history. Fields a provider doesn't
+// supply are left zero.
 type Day struct {
-	Date          time.Time
-	Min, Max, Avg Temperature
-	Astro         Astronomy
+	Date            time.Time
+	Condition       Condition
+	Min, Max, Avg   Temperature
+	PrecipMM        float64
+	PrecipChancePct int // forecasts only
+	WindMaxKmph     float64
+	Astro           Astronomy
 }
 
 // Report is what a provider returns for a location.

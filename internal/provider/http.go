@@ -2,6 +2,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -38,8 +39,15 @@ func GetJSON(ctx context.Context, c *http.Client, url, userAgent string, v any) 
 		return weather.ErrRateLimited
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-		return fmt.Errorf("%s returned %s: %s", req.URL.Host, resp.Status, body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		// Open-Meteo explains errors as {"error": true, "reason": "..."}.
+		var apiErr struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(body, &apiErr) == nil && apiErr.Reason != "" {
+			body = []byte(apiErr.Reason)
+		}
+		return fmt.Errorf("%s returned %s: %s", req.URL.Host, resp.Status, bytes.TrimSpace(body))
 	}
 	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
 		return fmt.Errorf("decode response from %s: %w", req.URL.Host, err)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
@@ -24,22 +25,35 @@ type (
 	reporter interface {
 		Report(ctx context.Context, loc weather.Location) (weather.Report, error)
 	}
+	forecaster interface {
+		Forecast(ctx context.Context, loc weather.Location, days int) ([]weather.Day, error)
+	}
+	historian interface {
+		History(ctx context.Context, loc weather.Location, from, to time.Time) ([]weather.Day, error)
+	}
 )
 
 type app struct {
 	flags    flagValues
 	settings Settings
 
-	geo      geocoder
-	reporter reporter
+	geo        geocoder
+	reporter   reporter   // wttr.in: current conditions, astronomy
+	forecaster forecaster // Open-Meteo
+	historian  historian  // Open-Meteo archive
+	now        func() time.Time
 }
 
 // NewRoot builds the wthr command tree.
 func NewRoot(version string) *cobra.Command {
 	ua := "wthr/" + version + " (+https://github.com/tolaniverse/wthr)"
+	om := openmeteo.New(ua)
 	a := &app{
-		geo:      openmeteo.NewGeocoder(ua),
-		reporter: wttr.New(ua),
+		geo:        openmeteo.NewGeocoder(ua),
+		reporter:   wttr.New(ua),
+		forecaster: om,
+		historian:  om,
+		now:        time.Now,
 	}
 
 	root := &cobra.Command{
@@ -51,6 +65,10 @@ wthr -c Lagos
 
 # in Fahrenheit
 wthr -c Lagos -F
+
+# forecast and history
+wthr forecast -c Lagos --days 10
+wthr history -c Lagos --days 30
 
 # disambiguate a city, or pass coordinates
 wthr -c "Lagos, Nigeria" --unit k
@@ -72,7 +90,7 @@ wthr config set city "Lagos, Nigeria"`,
 	f.BoolVar(&a.flags.experimental, "experimental", false, "enable experimental features for this run")
 	root.MarkFlagsMutuallyExclusive("unit", "celsius", "fahrenheit", "kelvin")
 
-	root.AddCommand(newConfigCmd())
+	root.AddCommand(a.newForecastCmd(), a.newHistoryCmd(), newConfigCmd())
 	return root
 }
 

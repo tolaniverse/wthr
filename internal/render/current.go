@@ -28,7 +28,7 @@ func Current(r weather.Report, u weather.Unit) string {
 	lines := []string{
 		titleStyle.Render(r.Location.Display()),
 		"",
-		Icon(c.Condition.Code) + "  " + c.Condition.Description,
+		Icon(c.Condition.Kind) + "  " + c.Condition.Description,
 		tempStyle.Render(c.Temp.Format(u)) + "  " + dimStyle.Render("feels like "+c.FeelsLike.Format(u)),
 		"",
 		stat("Humidity", fmt.Sprintf("%d%%", c.HumidityPct)) + "   " +
@@ -49,25 +49,27 @@ func stat(label, value string) string {
 	return labelStyle.Render(label) + " " + value
 }
 
-// Icon maps a WorldWeatherOnline condition code to an emoji.
-func Icon(code int) string {
-	switch code {
-	case 113:
+// Icon returns an emoji for a condition kind.
+func Icon(k weather.Kind) string {
+	switch k {
+	case weather.Clear:
 		return "☀️"
-	case 116:
+	case weather.PartlyCloudy:
 		return "⛅"
-	case 119, 122:
+	case weather.Cloudy:
 		return "☁️"
-	case 143, 248, 260:
+	case weather.Fog:
 		return "🌫️"
-	case 200, 386, 389, 392, 395:
-		return "⛈️"
-	case 179, 227, 230, 323, 326, 329, 332, 335, 338, 368, 371:
-		return "❄️"
-	case 182, 185, 281, 284, 311, 314, 317, 320, 350, 362, 365, 374, 377:
-		return "🌨️"
-	case 176, 263, 266, 293, 296, 299, 302, 305, 308, 353, 356, 359:
+	case weather.Drizzle:
+		return "🌦️"
+	case weather.Rain:
 		return "🌧️"
+	case weather.Sleet:
+		return "🌨️"
+	case weather.Snow:
+		return "❄️"
+	case weather.Thunder:
+		return "⛈️"
 	}
 	return "🌡️"
 }

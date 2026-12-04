@@ -127,7 +127,7 @@ func (r j1Response) toReport() (weather.Report, error) {
 		Current: weather.Current{
 			Temp:         p.temp("temp_C", cc.TempC),
 			FeelsLike:    p.temp("FeelsLikeC", cc.FeelsLikeC),
-			Condition:    weather.Condition{Code: p.int("weatherCode", cc.WeatherCode), Description: cc.WeatherDesc.String()},
+			Condition:    weather.Condition{Kind: kindOf(p.int("weatherCode", cc.WeatherCode)), Description: cc.WeatherDesc.String()},
 			HumidityPct:  p.int("humidity", cc.Humidity),
 			CloudPct:     p.int("cloudcover", cc.CloudCover),
 			PrecipMM:     p.float("precipMM", cc.PrecipMM),

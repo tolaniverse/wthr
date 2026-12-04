@@ -15,7 +15,7 @@ func TestCurrent(t *testing.T) {
 		Current: weather.Current{
 			Temp:      weather.FromCelsius(30),
 			FeelsLike: weather.FromCelsius(34),
-			Condition: weather.Condition{Code: 116, Description: "Partly cloudy"},
+			Condition: weather.Condition{Kind: weather.PartlyCloudy, Description: "Partly cloudy"},
 			WindKmph:  12, WindDir: "SW", HumidityPct: 70,
 		},
 		Days: []weather.Day{{Astro: weather.Astronomy{Sunrise: "06:43 AM", Sunset: "06:29 PM"}}},
