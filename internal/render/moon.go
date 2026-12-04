@@ -32,6 +32,12 @@ type MoonInfo struct {
 
 // Moon renders the moon drawing with phase details beside it.
 func Moon(info MoonInfo, grid moon.Grid) string {
+	details := lipgloss.NewStyle().PaddingLeft(4).Render(MoonDetails(info))
+	return lipgloss.JoinHorizontal(lipgloss.Center, Pixels(grid), details)
+}
+
+// MoonDetails renders the text that goes beside the moon drawing.
+func MoonDetails(info MoonInfo) string {
 	p := info.Phase
 	title := p.Emoji() + "  " + p.Name()
 	if info.Location != nil {
@@ -52,9 +58,7 @@ func Moon(info MoonInfo, grid moon.Grid) string {
 		lines = append(lines, "", stat("Moonrise", a.Moonrise), stat("Moonset ", a.Moonset))
 	}
 
-	details := lipgloss.NewStyle().PaddingLeft(4).Render(strings.Join(lines, "\n"))
-	art := Pixels(grid)
-	return lipgloss.JoinHorizontal(lipgloss.Center, art, details)
+	return strings.Join(lines, "\n")
 }
 
 // Pixels draws a grid with half-block characters: each terminal cell holds

@@ -34,7 +34,7 @@ func History(loc weather.Location, days []weather.Day, u weather.Unit) string {
 	}
 	title := fmt.Sprintf("%s · %s to %s",
 		loc.Display(), days[0].Date.Format("2 Jan 2006"), days[len(days)-1].Date.Format("2 Jan 2006"))
-	return dayTable(title, days, u, false) + "\n" + summary(days, u)
+	return dayTable(title, days, u, false) + "\n" + HistorySummary(days, u)
 }
 
 func dayTable(title string, days []weather.Day, u weather.Unit, withChance bool) string {
@@ -105,7 +105,11 @@ func rangeBar(dayLo, dayHi, lo, hi float64) string {
 		barOffStyle.Render(strings.Repeat("─", rangeBarWidth-end))
 }
 
-func summary(days []weather.Day, u weather.Unit) string {
+// HistorySummary is a one-line summary of observed days: averages, extremes and total precipitation.
+func HistorySummary(days []weather.Day, u weather.Unit) string {
+	if len(days) == 0 {
+		return ""
+	}
 	var sumHi, sumLo, rain float64
 	hottest, coldest := days[0], days[0]
 	for _, d := range days {
