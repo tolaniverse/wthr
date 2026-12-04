@@ -12,6 +12,7 @@ require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20261125122737-8ed499892fb4
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/spf13/cobra v1.10.2
+	golang.org/x/mod v0.43.0
 )
 
 require (

@@ -8,9 +8,31 @@ Current conditions come from wttr.in; forecasts, history and place lookup come f
 
 ## Install
 
+macOS, Linux, FreeBSD:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tolaniverse/wthr/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/tolaniverse/wthr/main/install.ps1 | iex
+```
+
+Both download the latest release, verify its SHA-256 checksum and install to
+`~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\wthr`). Set `WTHR_VERSION` to pin a
+version or `WTHR_INSTALL_DIR` to choose the directory.
+
+Linux packages (`.deb`, `.rpm`, `.apk`, Arch `.pkg.tar.zst`) are attached to every
+[release](https://github.com/tolaniverse/wthr/releases). With Go:
+
 ```sh
 go install github.com/tolaniverse/wthr/cmd/wthr@latest
 ```
+
+Update with `wthr update` (or `wthr update --check`). Copies installed by a package
+manager are left to that package manager.
 
 ## Usage
 
@@ -51,5 +73,12 @@ go test ./...
 go run ./cmd/wthr -c Lagos
 ```
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org): pushes to
-`main` will be versioned and released automatically from `feat:` / `fix:` / `feat!:` commits.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org). Every push to
+`main` runs the tests on Linux, macOS and Windows; if it contains `feat:` / `fix:` /
+`feat!:` commits since the last tag, CI tags the next version (minor / patch / major) and
+[goreleaser](https://goreleaser.com) publishes the release. See `.goreleaser.yaml` for the
+optional Homebrew, Scoop, Nix, winget and AUR channels and the secrets they need.
+
+## License
+
+[MIT](LICENSE)

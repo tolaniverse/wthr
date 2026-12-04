@@ -90,7 +90,10 @@ wthr config set city "Lagos, Nigeria"`,
 	f.BoolVar(&a.flags.experimental, "experimental", false, "enable experimental features for this run")
 	root.MarkFlagsMutuallyExclusive("unit", "celsius", "fahrenheit", "kelvin")
 
-	root.AddCommand(a.newForecastCmd(), a.newHistoryCmd(), a.newMoonCmd(), a.newViewCmd(), newConfigCmd())
+	root.AddCommand(
+		a.newForecastCmd(), a.newHistoryCmd(), a.newMoonCmd(), a.newViewCmd(),
+		newConfigCmd(), newUpdateCmd(version, ua),
+	)
 	return root
 }
 

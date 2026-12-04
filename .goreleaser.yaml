@@ -1,0 +1,175 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# Releases run from CI on every push to main that has a feat/fix commit
+# (see .github/workflows/ci.yml). GitHub Releases and the Linux packages need
+# no setup. Each package channel below is skipped until its secret exists:
+#
+#   Homebrew   HOMEBREW_TAP_TOKEN  repo tolaniverse/homebrew-tap
+#   Scoop      SCOOP_BUCKET_TOKEN  repo tolaniverse/scoop-bucket
+#   Nix (NUR)  NUR_TOKEN           repo tolaniverse/nur
+#   winget     WINGET_TOKEN        fork tolaniverse/winget-pkgs (PRs go to microsoft/winget-pkgs)
+#   AUR        AUR_KEY             SSH private key of an AUR account that owns wthr-bin
+#
+# Tokens are fine-grained GitHub PATs with "Contents: read and write" on the
+# repo (winget also needs "Pull requests: write"). One PAT may serve several.
+version: 2
+project_name: wthr
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: wthr
+    main: ./cmd/wthr
+    binary: wthr
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows, freebsd]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    # install.sh, install.ps1 and `wthr update` rely on this name.
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  use: github
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\(.+\))??!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\(.+\))??!?:.+$'
+      order: 1
+    - title: Other changes
+      order: 999
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - "^ci:"
+
+release:
+  footer: |
+    ## Install
+
+    ```sh
+    curl -fsSL https://raw.githubusercontent.com/tolaniverse/wthr/main/install.sh | sh
+    ```
+
+    Windows (PowerShell):
+
+    ```powershell
+    irm https://raw.githubusercontent.com/tolaniverse/wthr/main/install.ps1 | iex
+    ```
+
+nfpms:
+  - id: packages
+    package_name: wthr
+    homepage: https://github.com/tolaniverse/wthr
+    maintainer: tolaniverse <tolaniverse@users.noreply.github.com>
+    description: Weather in your terminal, powered by wttr.in and Open-Meteo.
+    license: MIT
+    formats: [deb, rpm, apk, archlinux]
+    bindir: /usr/bin
+    file_name_template: "{{ .ConventionalFileName }}"
+    contents:
+      - src: LICENSE
+        dst: /usr/share/licenses/wthr/LICENSE
+
+homebrew_casks:
+  - name: wthr
+    homepage: https://github.com/tolaniverse/wthr
+    description: Weather in your terminal, powered by wttr.in and Open-Meteo
+    license: MIT
+    repository:
+      owner: tolaniverse
+      name: homebrew-tap
+      token: '{{ envOrDefault "HOMEBREW_TAP_TOKEN" "" }}'
+    skip_upload: '{{ if isEnvSet "HOMEBREW_TAP_TOKEN" }}false{{ else }}true{{ end }}'
+    hooks:
+      post:
+        # The binary isn't notarized; drop the quarantine flag so macOS runs it.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/wthr"]
+          end
+
+scoops:
+  - name: wthr
+    homepage: https://github.com/tolaniverse/wthr
+    description: Weather in your terminal, powered by wttr.in and Open-Meteo.
+    license: MIT
+    repository:
+      owner: tolaniverse
+      name: scoop-bucket
+      token: '{{ envOrDefault "SCOOP_BUCKET_TOKEN" "" }}'
+    skip_upload: '{{ if isEnvSet "SCOOP_BUCKET_TOKEN" }}false{{ else }}true{{ end }}'
+
+nix:
+  - name: wthr
+    homepage: https://github.com/tolaniverse/wthr
+    description: Weather in your terminal, powered by wttr.in and Open-Meteo
+    license: mit
+    path: pkgs/wthr/default.nix
+    repository:
+      owner: tolaniverse
+      name: nur
+      token: '{{ envOrDefault "NUR_TOKEN" "" }}'
+    skip_upload: '{{ if isEnvSet "NUR_TOKEN" }}false{{ else }}true{{ end }}'
+
+winget:
+  - name: wthr
+    publisher: tolaniverse
+    publisher_url: https://github.com/tolaniverse
+    package_identifier: tolaniverse.wthr
+    short_description: Weather in your terminal, powered by wttr.in and Open-Meteo
+    homepage: https://github.com/tolaniverse/wthr
+    license: MIT
+    repository:
+      owner: tolaniverse
+      name: winget-pkgs
+      token: '{{ envOrDefault "WINGET_TOKEN" "" }}'
+      branch: "wthr-{{ .Version }}"
+      pull_request:
+        enabled: true
+        base:
+          owner: microsoft
+          name: winget-pkgs
+          branch: master
+    skip_upload: '{{ if isEnvSet "WINGET_TOKEN" }}false{{ else }}true{{ end }}'
+
+aurs:
+  - name: wthr-bin
+    homepage: https://github.com/tolaniverse/wthr
+    description: Weather in your terminal, powered by wttr.in and Open-Meteo
+    maintainers:
+      - tolaniverse <tolaniverse@users.noreply.github.com>
+    license: MIT
+    git_url: ssh://aur@aur.archlinux.org/wthr-bin.git
+    private_key: '{{ envOrDefault "AUR_KEY" "" }}'
+    skip_upload: '{{ if isEnvSet "AUR_KEY" }}false{{ else }}true{{ end }}'
+    package: |-
+      install -Dm755 "./wthr" "${pkgdir}/usr/bin/wthr"
+      install -Dm644 "./LICENSE" "${pkgdir}/usr/share/licenses/wthr/LICENSE"
